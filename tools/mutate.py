@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -135,8 +136,11 @@ def run_test(name: str) -> bool:
 
 def main() -> int:
     bad = 0
-    for test in sorted({m[3] for m in MUTATIONS}):   # a test already red would count every change as caught
-        if not run_test(test):
+    tests = sorted({m[3] for m in MUTATIONS})   # a test already red would count every change as caught
+    with ThreadPoolExecutor(max_workers=4) as pool:   # independent tests; sources are not yet mutated
+        green = list(pool.map(run_test, tests))
+    for test, ok in zip(tests, green):
+        if not ok:
             print(f"RED      {test}  (fails before any change)")
             bad += 1
     if bad:
