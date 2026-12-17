@@ -61,8 +61,7 @@ def stop(proc: subprocess.Popen) -> None:
 
 async def judged(label: str, tasks: list, temperature: float, repair: bool) -> list[dict]:
     proposer = propose.make_proposer(URL, "policy", temperature=temperature, repair=repair)
-    route = propose.run_info(URL, "policy", False, temperature)
-    d = await run.run_tasks(label, "grpo", tasks, proposer, split=tasks[0]["split"], route=route, concurrency=8)
+    d = await run.run_tasks(label, "grpo", tasks, proposer, split=tasks[0]["split"], route=proposer.route, concurrency=8)
     return report.load_run(d)[1]
 
 

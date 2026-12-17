@@ -26,8 +26,7 @@ SENTINEL = "SENTINEL-ORACLE-7f3a"
 
 def attempt_from(task: dict, proposal: dict, execution_allowed=True) -> Path:
     d = Path(tempfile.mkdtemp(prefix="t-"))
-    scene.copy_bundle(ROOT / "fixtures" / task["id"], d / "original")
-    scene.copy_bundle(ROOT / "fixtures" / task["id"], d / "candidate")
+    scene.copy_bundle(ROOT / "fixtures" / task["id"], d)
     receipt = scene.apply(d / "candidate", task, proposal, execution_allowed)
     (d / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
     (d / "proposal.json").write_text(json.dumps(proposal), encoding="utf-8")
@@ -65,8 +64,7 @@ class Boundaries(unittest.TestCase):
         import run
         t = TASKS["default-prim-01"]
         d = Path(tempfile.mkdtemp(prefix="t-"))
-        scene.copy_bundle(ROOT / "fixtures" / t["id"], d / "original")
-        scene.copy_bundle(ROOT / "fixtures" / t["id"], d / "candidate")
+        scene.copy_bundle(ROOT / "fixtures" / t["id"], d)
         (d / "task.json").write_text(json.dumps({"id": t["id"], "contract": t["contract"], "assets": {}}))
         p = {"decision": "edit", "operations": [{"op": "set_default_prim", "prim_path": "/World"}], "citations": []}
 

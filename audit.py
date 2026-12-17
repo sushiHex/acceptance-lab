@@ -102,7 +102,7 @@ def _trusted_bound(stage, prim_path: str):
     if UsdGeom.Imageable(start).ComputeVisibility() == UsdGeom.Tokens.invisible:
         return None
     tol = scene.GEOM_ABS_TOL_M / UsdGeom.GetStageMetersPerUnit(stage)
-    above = [start.GetPath().GetPrefixes()[i] for i in range(start.GetPath().pathElementCount - 1)]
+    above = start.GetPath().GetPrefixes()[:-1]
     if any(UsdGeom.Xformable(stage.GetPrimAtPath(p)).TransformMightBeTimeVarying() for p in above):
         return None
     for prim in Usd.PrimRange(start, Usd.TraverseInstanceProxies(Usd.PrimDefaultPredicate)):

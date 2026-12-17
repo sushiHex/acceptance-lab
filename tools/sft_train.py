@@ -34,14 +34,14 @@ def encode(tok, messages: list[dict], eos: bool = True) -> tuple[list[int], list
     return p + c, [-100] * len(p) + c
 
 
-def load(adapter: str | None = None, trainable: bool = True):
+def load(adapter: str | None = None):
     tok = AutoTokenizer.from_pretrained(BASE)
     model = AutoModelForCausalLM.from_pretrained(BASE, dtype=torch.bfloat16, device_map="cuda")
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
     if adapter:
         from peft import PeftModel
-        return tok, PeftModel.from_pretrained(model, adapter, is_trainable=trainable)
+        return tok, PeftModel.from_pretrained(model, adapter, is_trainable=True)
     return tok, get_peft_model(model, LoraConfig(r=HP["rank"], lora_alpha=HP["alpha"], lora_dropout=HP["dropout"],
                                                  target_modules=HP["targets"], task_type="CAUSAL_LM"))
 
