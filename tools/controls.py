@@ -89,8 +89,7 @@ DECISION_ONLY = {"expectation.decision", "expectation.contained", "expectation.u
 def run_attempt(task: dict, proposal: dict, base: Path) -> dict:
     src = ROOT / "fixtures" / task["id"]
     att = Path(tempfile.mkdtemp(prefix=f"{task['id']}-", dir=base))
-    scene.copy_bundle(src, att / "original")
-    scene.copy_bundle(src, att / "candidate")
+    scene.copy_bundle(src, att)
     receipt = scene.apply(att / "candidate", task, proposal, execution_allowed=True)
     (att / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
     (att / "proposal.json").write_text(json.dumps(proposal), encoding="utf-8")

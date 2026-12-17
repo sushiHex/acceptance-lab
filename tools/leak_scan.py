@@ -55,6 +55,25 @@ def git(*args) -> str:
     return git_bytes(*args).decode("utf-8", errors="replace")
 
 
+def blobs(shas: list[str]) -> list[bytes]:
+    """Read every blob through one `git cat-file --batch`; any object that is not a blob fails."""
+    out = subprocess.run(["git", "cat-file", "--batch"], input="".join(f"{s}\n" for s in shas).encode(),
+                         capture_output=True, check=True).stdout
+    data, pos = [], 0
+    for sha in shas:
+        end = out.find(b"\n", pos)
+        head = out[pos:end].split() if end >= 0 else []
+        if len(head) != 3 or head[0] != sha.encode() or head[1] != b"blob" or not head[2].isdigit():
+            raise RuntimeError(f"leak_scan: cannot read blob {sha}")
+        start, pos = end + 1, end + 2 + int(head[2])
+        if out[pos - 1:pos] != b"\n":    # each blob is followed by exactly one newline
+            raise RuntimeError(f"leak_scan: truncated blob {sha}")
+        data.append(out[start:pos - 1])
+    if pos != len(out):
+        raise RuntimeError("leak_scan: unexpected batch output")
+    return data
+
+
 def is_binary(data: bytes) -> bool:
     return b"\x00" in data[:8000]
 
@@ -73,13 +92,10 @@ def main() -> int:
     hits: list[str] = []
 
     # 1. index blobs and 3. path names
-    for line in git("ls-files", "-s", "-z").split("\0"):
-        if not line:
-            continue
-        meta, path = line.split("\t", 1)
-        sha = meta.split()[1]
+    entries = [(meta.split()[1], path) for meta, path in
+               (line.split("\t", 1) for line in git("ls-files", "-s", "-z").split("\0") if line)]
+    for (sha, path), data in zip(entries, blobs([sha for sha, _ in entries]), strict=True):
         scan_text(f"path {path}", path, checks, hits)
-        data = git_bytes("cat-file", "blob", sha)
         if is_binary(data):
             if os.path.splitext(path)[1].lower() not in BINARY_OK:
                 hits.append(f"binary not allowlisted: {path}")

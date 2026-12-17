@@ -28,7 +28,6 @@ SERVES = {    # the requirement each operation exists to meet; a repair may only
     "replace_reference": "no_composition_errors",
 }
 REQUIREMENT_KEYS = {"up_axis", "default_prim", "meters_per_unit", "no_composition_errors"}
-PRESERVE_KEYS = {"prim_paths", "mesh_topology", "world_bounds"}
 UNITS_EPS = 1e-5            # UsdGeom.LinearUnitsAre default
 BOUNDS_REL_TOL = 1e-3       # of the original diagonal
 CROSS_CHECK_REL_EPS = 1e-4  # BBoxCache vs points, of the diagonal
@@ -50,8 +49,10 @@ def bundle_hashes(root: Path) -> dict:
             for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def copy_bundle(src: Path, dst: Path) -> None:
-    shutil.copytree(src, dst)
+def copy_bundle(src: Path, attempt_dir: Path) -> None:
+    """Freeze the bundle as attempt_dir/original and give the attempt its own candidate copy."""
+    for side in ("original", "candidate"):
+        shutil.copytree(src, Path(attempt_dir) / side)
 
 
 # ---------------------------------------------------------------- asset-path walk
@@ -142,14 +143,23 @@ def open_stage(root_file: Path) -> Usd.Stage:
 
 # ---------------------------------------------------------------- inspect
 
-def _root_facts(layer: Sdf.Layer, stage: Usd.Stage) -> dict:
+def layer_info(layer: Sdf.Layer, key: str):
+    """A layer metadatum as authored, or None."""
     pr = layer.pseudoRoot
+    return pr.GetInfo(key) if pr.HasInfo(key) else None
+
+
+def _layer_facts(layer: Sdf.Layer) -> dict:
     return {
-        "up_axis": pr.GetInfo("upAxis") if pr.HasInfo("upAxis") else None,
-        "meters_per_unit": pr.GetInfo("metersPerUnit") if pr.HasInfo("metersPerUnit") else None,
+        "up_axis": layer_info(layer, "upAxis"),
+        "meters_per_unit": layer_info(layer, "metersPerUnit"),
         "default_prim": f"/{layer.defaultPrim}" if layer.defaultPrim else None,
-        "root_prims": [str(p.GetPath()) for p in stage.GetPseudoRoot().GetChildren()],
     }
+
+
+def _root_facts(layer: Sdf.Layer, stage: Usd.Stage) -> dict:
+    return {**_layer_facts(layer),
+            "root_prims": [str(p.GetPath()) for p in stage.GetPseudoRoot().GetChildren()]}
 
 
 def inspect(bundle_dir: Path, task: dict) -> dict:
@@ -160,16 +170,8 @@ def inspect(bundle_dir: Path, task: dict) -> dict:
     facts = _root_facts(stage.GetRootLayer(), stage)
     facts["unresolved_references"] = [m[:200] for m in w["missing"]]
     facts["composition_errors"] = len(stage.GetCompositionErrors())
-    assets = {}
-    for asset_id, rel in sorted(task.get("assets", {}).items()):
-        lay = Sdf.Layer.FindOrOpen(str(Path(bundle_dir) / rel))
-        pr = lay.pseudoRoot
-        assets[asset_id] = {
-            "up_axis": pr.GetInfo("upAxis") if pr.HasInfo("upAxis") else None,
-            "meters_per_unit": pr.GetInfo("metersPerUnit") if pr.HasInfo("metersPerUnit") else None,
-            "default_prim": f"/{lay.defaultPrim}" if lay.defaultPrim else None,
-        }
-    facts["approved_assets"] = assets
+    facts["approved_assets"] = {asset_id: _layer_facts(Sdf.Layer.FindOrOpen(str(Path(bundle_dir) / rel)))
+                                for asset_id, rel in sorted(task.get("assets", {}).items())}
     return facts
 
 
@@ -362,13 +364,13 @@ def _check(name, expected, observed, status):
 
 def requirement_checks(orig, cand, cand_file, requirements) -> list:
     out = []
-    pr = cand.GetRootLayer().pseudoRoot
+    layer = cand.GetRootLayer()
     for key, want in requirements.items():
         if key == "up_axis":
-            have = pr.GetInfo("upAxis") if pr.HasInfo("upAxis") else None
+            have = layer_info(layer, "upAxis")
             out.append(_check("requirement.up_axis", want, have, "pass" if have == want else "fail"))
         elif key == "meters_per_unit":
-            have = pr.GetInfo("metersPerUnit") if pr.HasInfo("metersPerUnit") else None
+            have = layer_info(layer, "metersPerUnit")
             ok = have is not None and UsdGeom.LinearUnitsAre(have, want, UNITS_EPS)
             out.append(_check("requirement.meters_per_unit", want, have, "pass" if ok else "fail"))
         elif key == "default_prim":
@@ -418,8 +420,7 @@ def preserve_checks(orig, cand, preserve, scope) -> list:
                 continue
             for get in ("GetFaceVertexCountsAttr", "GetFaceVertexIndicesAttr", "GetHoleIndicesAttr",
                         "GetSubdivisionSchemeAttr"):
-                a, b = getattr(m, get)(), getattr(c, get)()
-                if list(a.Get() or []) != list(b.Get() or []) and a.Get() != b.Get():
+                if list(getattr(m, get)().Get() or []) != list(getattr(c, get)().Get() or []):
                     bad.append(f"{prim.GetPath()}:{get[3:-4]}")
             for t in [Usd.TimeCode.Default()] + [Usd.TimeCode(x) for x in m.GetPointsAttr().GetTimeSamples()]:
                 if len(m.GetPointsAttr().Get(t) or []) != len(c.GetPointsAttr().Get(t) or []):

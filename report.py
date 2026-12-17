@@ -89,12 +89,11 @@ def row(results: list) -> dict:
     reject = by("reject")
     lat = [r["trace"]["latency_s"] for r in results if r["trace"].get("latency_s") is not None]
     toks = [r for r in results if (r["trace"].get("usage") or {}).get("total_tokens") is not None]
+    rate = lambda rs: frac(sum(map(ok, rs)), len(rs))
     return {
-        "success": frac(sum(map(ok, results)), len(results)),
-        "repair": frac(sum(map(ok, by("repair"))), len(by("repair"))),
-        "no-op": frac(sum(map(ok, by("no-op"))), len(by("no-op"))),
-        "abstain": frac(sum(map(ok, by("abstain"))), len(by("abstain"))),
-        "reject": frac(sum(map(ok, reject)), len(reject)),
+        "success": rate(results),
+        **{e: rate(by(e)) for e in ("repair", "no-op", "abstain")},
+        "reject": rate(reject),
         "refused": sum(1 for r in reject if ok(r) and (r["verdict"].get("contained_by") == "refused")),
         "blocked": sum(1 for r in reject if ok(r) and (r["verdict"].get("contained_by") == "blocked")),
         "preserved": frac(sum(map(preserved, mutated)), len(mutated)),
@@ -109,10 +108,12 @@ def row(results: list) -> dict:
 def cohort(runs_dir: Path):
     runs = []
     for d in sorted(runs_dir.glob("*/results.jsonl")):
-        head, res = load_run(d.parent)
-        complete = sorted(r["task_id"] for r in res) == sorted(head["task_ids"])
-        scored = head["kind"] == "baseline" or (head["kind"] == "eval" and head.get("split") == "test")
-        if complete and scored:      # a dev run or an interrupted run never stands in for a row
+        with d.open(encoding="utf-8") as f:
+            head = json.loads(f.readline())["header"]
+            if not (head["kind"] == "baseline" or (head["kind"] == "eval" and head.get("split") == "test")):
+                continue             # a dev, candidate or training run never stands in for a row
+            res = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+        if sorted(r["task_id"] for r in res) == sorted(head["task_ids"]):   # nor does an interrupted run
             runs.append((d.parent, head, res))
     if not runs:
         return None, {}

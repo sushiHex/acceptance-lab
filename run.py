@@ -160,8 +160,7 @@ async def attempt(run_dir: Path, card, task: dict, n: int, propose, label: str) 
     attempt_id = f"att-{run_dir.name}-{n:03d}-{secrets.token_hex(3)}"
     adir = run_dir / "attempts" / f"{n:03d}"
     src = ROOT / "fixtures" / task["id"]
-    scene.copy_bundle(src, adir / "original")
-    scene.copy_bundle(src, adir / "candidate")
+    scene.copy_bundle(src, adir)
     exec_task = executor_view(task)
     (adir / "task.json").write_text(json.dumps(exec_task), encoding="utf-8")
     reg_file = run_dir / "registry.json"
@@ -288,8 +287,8 @@ def cmd_model(args) -> int:
         print(f"model_unreachable: {args.base_url} did not answer /models; the row stays NOT RUN")
         return 2
     tasks = load_tasks()
-    route = propose.run_info(args.base_url, args.model, args.structured)
     proposer = propose.make_proposer(args.base_url, args.model, structured=args.structured)
+    route = proposer.route
     if args.cmd == "demo":
         t = tasks["demo-01"]
         print(f"demo-01 requirements {json.dumps(t['contract']['requirements'])}: derived "

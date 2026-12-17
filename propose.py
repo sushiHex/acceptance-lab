@@ -269,4 +269,5 @@ def make_proposer(base_url: str, model: str, *, structured: bool = False, temper
             trace["error_code"] = "rail_false_positive"
         return proposal, trace
 
+    propose.route = run_info(base_url, model, structured, temperature)   # recorded in the run header
     return propose

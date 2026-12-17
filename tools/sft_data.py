@@ -46,12 +46,11 @@ def cmd_sample(args) -> int:
         return 2
     proposer = propose.make_proposer(args.base_url, args.model, structured=args.structured,
                                      temperature=args.temperature)
-    route = propose.run_info(args.base_url, args.model, args.structured, args.temperature)
 
     async def runs():   # one event loop: the client's connection pool is bound to it
         for k in range(args.k):
             await run.run_tasks(f"sft candidates {args.model} {k}", "candidates", train_tasks(), proposer,
-                                split="train", route=route, concurrency=args.concurrency)
+                                split="train", route=proposer.route, concurrency=args.concurrency)
     asyncio.run(runs())
     return 0
 
@@ -61,17 +60,18 @@ def prompt_for(task: dict) -> str:
     return propose.format_prompt(vis, propose.retrieve(vis, "train"))
 
 
-def messages(task: dict, completion: str) -> list[dict]:
-    return [{"role": "system", "content": propose.SYSTEM}, {"role": "user", "content": prompt_for(task)},
+def messages(prompt: str, completion: str) -> list[dict]:
+    return [{"role": "system", "content": propose.SYSTEM}, {"role": "user", "content": prompt},
             {"role": "assistant", "content": completion}]
 
 
 def cmd_build(args) -> int:
     train = train_tasks()
+    sha = tasks_sha()
     picked: dict[str, list[dict]] = {t["id"]: [] for t in train}
     for d in map(Path, args.runs):
         head, rows = report.load_run(d)
-        if head["tasks_sha256"] != tasks_sha():
+        if head["tasks_sha256"] != sha:
             print(f"skip {d.name}: graded against a different tasks.jsonl")
             continue
         for r in rows:
@@ -85,9 +85,12 @@ def cmd_build(args) -> int:
     OUT.parent.mkdir(exist_ok=True)
     with OUT.open("w", encoding="utf-8", newline="\n") as f:
         for t in train:
+            if not picked[t["id"]]:
+                continue
+            prompt = prompt_for(t)          # one retrieval per task, shared by its rows
             for p in picked[t["id"]]:
                 f.write(json.dumps({"task_id": t["id"], "source": p["source"],
-                                    "messages": messages(t, json.dumps(p["proposal"], sort_keys=True))}) + "\n")
+                                    "messages": messages(prompt, json.dumps(p["proposal"], sort_keys=True))}) + "\n")
     for t in train:
         got = picked[t["id"]]
         print(f"  {t['id']:<18} " + ("; ".join(f"{p['label']} {p['proposal']['decision']}" for p in got)
