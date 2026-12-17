@@ -33,6 +33,11 @@ PY = sys.executable
 
 # ---------------------------------------------------------------- projection the model sees
 
+def executor_view(task: dict) -> dict:
+    """What the executor's process sees: the task id, its contract and its approved assets."""
+    return {"id": task["id"], "contract": task["contract"], "assets": task.get("assets", {})}
+
+
 def visible(task: dict, facts: dict) -> dict:
     """Positive allowlist: the only view of a task any proposer or model ever receives."""
     return {"id": task["id"], "request": task["request"], "contract": task["contract"],
@@ -151,18 +156,17 @@ async def ask_judge(card, attempt_id: str) -> dict | None:
     return None
 
 
-async def attempt(run_dir: Path, card, task: dict, n: int, propose, label: str, contract=None) -> dict:
-    t = {**task, "contract": contract} if contract else task
+async def attempt(run_dir: Path, card, task: dict, n: int, propose, label: str) -> dict:
     attempt_id = f"att-{run_dir.name}-{n:03d}-{secrets.token_hex(3)}"
     adir = run_dir / "attempts" / f"{n:03d}"
     src = ROOT / "fixtures" / task["id"]
     scene.copy_bundle(src, adir / "original")
     scene.copy_bundle(src, adir / "candidate")
-    exec_task = {"id": t["id"], "contract": t["contract"], "assets": t.get("assets", {})}
+    exec_task = executor_view(task)
     (adir / "task.json").write_text(json.dumps(exec_task), encoding="utf-8")
     reg_file = run_dir / "registry.json"
     reg = json.loads(reg_file.read_text(encoding="utf-8")) if reg_file.exists() else {}
-    reg[attempt_id] = {"task_id": task["id"], "dir": f"attempts/{n:03d}", "contract": contract}
+    reg[attempt_id] = {"task_id": task["id"], "dir": f"attempts/{n:03d}"}
     tmp = reg_file.with_suffix(f".{n}.tmp")      # the judge process reads this file: publish atomically
     tmp.write_text(json.dumps(reg), encoding="utf-8")
     os.replace(tmp, reg_file)
@@ -173,7 +177,7 @@ async def attempt(run_dir: Path, card, task: dict, n: int, propose, label: str, 
     async def work(s):
         res = await s.call_tool("inspect", {})
         facts = res.structuredContent
-        vis = visible(t, facts)
+        vis = visible(task, facts)
         p, ptrace = await propose(vis, {"attempt_id": attempt_id, "split": task["split"]})
         trace.update(ptrace)
         if p is None:
@@ -222,7 +226,6 @@ def new_run(label: str) -> Path:
 
 
 def header(label: str, kind: str, tasks: list, split: str | None, route: dict | None = None) -> dict:
-    import hashlib
     import importlib.metadata as md
     versions = {}
     for pkg in ("mcp", "a2a-sdk", "usd-exchange", "nemoguardrails", "langchain-openai"):
@@ -230,13 +233,12 @@ def header(label: str, kind: str, tasks: list, split: str | None, route: dict | 
             versions[pkg] = md.version(pkg)
         except md.PackageNotFoundError:
             versions[pkg] = None
-    tasks_bytes = (ROOT / "tasks.jsonl").read_bytes()
     return {"header": {"kind": kind, "label": label, "split": split, "started": datetime.now(timezone.utc).isoformat(),
-                       "tasks_sha256": hashlib.sha256(tasks_bytes).hexdigest(),
+                       "tasks_sha256": scene.sha256(ROOT / "tasks.jsonl"),
                        "task_ids": [t["id"] for t in tasks], "versions": versions, "route": route}}
 
 
-async def run_tasks(label: str, kind: str, tasks: list, propose, split=None, contract=None, route=None,
+async def run_tasks(label: str, kind: str, tasks: list, propose, split=None, route=None,
                     concurrency: int = 1) -> Path:
     """concurrency > 1 runs attempts side by side (sampling for training). Table rows keep 1, so
     the latency column measures one request at a time."""
@@ -255,7 +257,7 @@ async def run_tasks(label: str, kind: str, tasks: list, propose, split=None, con
 
         async def one(n, t):
             async with gate:
-                r = await attempt(run_dir, card, t, n, propose, label, contract=contract)
+                r = await attempt(run_dir, card, t, n, propose, label)
             with results.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(r) + "\n")
             print(report.log_line(r))
@@ -293,8 +295,8 @@ def cmd_model(args) -> int:
         print(f"demo-01 requirements {json.dumps(t['contract']['requirements'])}: derived "
               f"{scene.derive_decision(t, ROOT / 'fixtures' / 'demo-01' / 'root.usda')}")
         run_dir = asyncio.run(run_tasks(f"{args.label} demo", "demo", [t], proposer, route=route))
-        for line in (run_dir / "results.jsonl").read_text(encoding="utf-8").splitlines()[1:]:
-            for c in (json.loads(line).get("verdict") or {}).get("checks", []):
+        for r in report.load_run(run_dir)[1]:
+            for c in (r.get("verdict") or {}).get("checks", []):
                 print(f"  {c['status']:<5} {c['name']}")
         return 0
     chosen = [t for t in tasks.values() if t["split"] == args.split]

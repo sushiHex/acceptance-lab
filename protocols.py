@@ -117,8 +117,6 @@ def build_judge(run_dir: Path, port: int):
                 if t is None or (run_dir / entry["dir"]).resolve().parent != (run_dir / "attempts").resolve():
                     await up.reject()
                     return
-                if entry.get("contract") is not None:   # demo: the edited contract the coordinator froze
-                    t = {**t, "contract": entry["contract"]}
                 attempt_dir = run_dir / entry["dir"]
                 if scene.bundle_hashes(attempt_dir / "original") != fixtures.get(t["id"]):
                     await up.reject()

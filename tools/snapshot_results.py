@@ -6,22 +6,20 @@ accepted and model-success counts so the README can be checked against them.
 """
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import report  # noqa: E402
 import scene  # noqa: E402
 
 OUT = ROOT / "results"
 
 
 def summarize(path: Path) -> str:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    header = json.loads(lines[0])["header"]
-    rows = [json.loads(x) for x in lines[1:]]
+    header, rows = report.load_run(path.parent)
     accepted = sum((r.get("verdict") or {}).get("grade") == "accepted" for r in rows)
     success = sum(scene.model_success(r.get("verdict"), r.get("receipt")) for r in rows)
     fails = [r["task_id"] for r in rows if (r.get("verdict") or {}).get("grade") != "accepted"]

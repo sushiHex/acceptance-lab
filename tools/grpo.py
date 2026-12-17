@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import propose  # noqa: E402
+import report  # noqa: E402
 import run  # noqa: E402
 from protocols import load_tasks  # noqa: E402
 
@@ -62,7 +63,7 @@ async def judged(label: str, tasks: list, temperature: float, repair: bool) -> l
     proposer = propose.make_proposer(URL, "policy", temperature=temperature, repair=repair)
     route = propose.run_info(URL, "policy", False, temperature)
     d = await run.run_tasks(label, "grpo", tasks, proposer, split=tasks[0]["split"], route=route, concurrency=8)
-    return [json.loads(l) for l in (d / "results.jsonl").read_text(encoding="utf-8").splitlines()[1:]]
+    return report.load_run(d)[1]
 
 
 def advantages(results: list[dict]) -> list[float] | None:
