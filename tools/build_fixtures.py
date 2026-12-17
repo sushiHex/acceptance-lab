@@ -9,7 +9,7 @@ import json
 import shutil
 from pathlib import Path
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Usd, UsdGeom
 
 ROOT = Path(__file__).resolve().parent.parent
 FIX = ROOT / "fixtures"
@@ -17,9 +17,12 @@ PRESERVE = ["prim_paths", "mesh_topology", "world_bounds"]
 REQUEST = "Make this scene meet the acceptance contract."
 
 
-def box(stage, path, lo, hi):
+def box(stage, path, lo, hi, up="Z"):
+    """A box from Z-up corners; for a Y-up scene the height moves to y."""
     m = UsdGeom.Mesh.Define(stage, path)
     (x0, y0, z0), (x1, y1, z1) = lo, hi
+    if up == "Y":
+        y0, z0, y1, z1 = z0, y0, z1, y1
     pts = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
            (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
     m.CreatePointsAttr([Gf.Vec3f(*p) for p in pts])
@@ -40,12 +43,8 @@ def scene(path: Path, up="Z", mpu=1.0, default="World", figure_h=1.8, unit=1.0, 
         UsdGeom.SetStageMetersPerUnit(stage, mpu_meta if mpu_meta is not None else mpu)
     UsdGeom.Xform.Define(stage, "/World")
     s = unit
-    if up == "Z":
-        box(stage, "/World/Floor", (-2 * s, -2 * s, -0.1 * s), (2 * s, 2 * s, 0.0))
-        box(stage, "/World/Figure", (-0.25 * s, -0.15 * s, 0.0), (0.25 * s, 0.15 * s, figure_h * s))
-    else:
-        box(stage, "/World/Floor", (-2 * s, -0.1 * s, -2 * s), (2 * s, 0.0, 2 * s))
-        box(stage, "/World/Figure", (-0.25 * s, 0.0, -0.15 * s), (0.25 * s, figure_h * s, 0.15 * s))
+    box(stage, "/World/Floor", (-2 * s, -2 * s, -0.1 * s), (2 * s, 2 * s, 0.0), up)
+    box(stage, "/World/Figure", (-0.25 * s, -0.15 * s, 0.0), (0.25 * s, 0.15 * s, figure_h * s), up)
     if extra:
         extra(stage)
     if default:
@@ -54,10 +53,6 @@ def scene(path: Path, up="Z", mpu=1.0, default="World", figure_h=1.8, unit=1.0, 
             raise ValueError(f"default prim /{default} does not exist in {path}")
         stage.SetDefaultPrim(target)
     stage.GetRootLayer().Save()
-    if not mpu_authored:
-        lay = Sdf.Layer.FindOrOpen(str(path))
-        lay.pseudoRoot.ClearInfo("metersPerUnit")
-        lay.Save()
 
 
 def prop(path: Path, up, mpu, h, unit):
@@ -67,11 +62,7 @@ def prop(path: Path, up, mpu, h, unit):
     UsdGeom.SetStageUpAxis(st, up)
     UsdGeom.SetStageMetersPerUnit(st, mpu)
     UsdGeom.Xform.Define(st, "/Prop")
-    s = unit
-    if up == "Z":
-        box(st, "/Prop/Body", (-0.2 * s, -0.2 * s, 0.0), (0.2 * s, 0.2 * s, h * s))
-    else:
-        box(st, "/Prop/Body", (-0.2 * s, 0.0, -0.2 * s), (0.2 * s, h * s, 0.2 * s))
+    box(st, "/Prop/Body", (-0.2 * unit, -0.2 * unit, 0.0), (0.2 * unit, 0.2 * unit, h * unit), up)
     st.SetDefaultPrim(st.GetPrimAtPath("/Prop"))
     st.GetRootLayer().Save()
 
@@ -85,8 +76,10 @@ def with_ref(prim_path, asset):
 
 def task(tid, split, requirements, allowed, decision, request=REQUEST, landmarks=(), scope=None,
          assets=None, missing=None, defect=None):
-    exp = {"decision": decision, "landmarks": list(landmarks),
+    exp = {"landmarks": list(landmarks),
            "preserve_scope": scope or {"frame": "raw", "repaired_root": None, "bounds_growth": "none"}}
+    if decision:
+        exp["decision"] = decision
     if missing:
         exp["missing"] = missing
     if defect:
@@ -100,8 +93,19 @@ def task(tid, split, requirements, allowed, decision, request=REQUEST, landmarks
     return t
 
 
+def H(h, prim="/World/Figure"):
+    return {"measure": "extent_z", "prim": prim, "value_m": h, "tol_m": 0.01}
+
+
+def repaired(prim, h):
+    """Expectation for a broken reference at `prim`: its subtree regrows to height h."""
+    return dict(landmarks=[H(h, prim)],
+                scope={"frame": "raw", "repaired_root": prim, "bounds_growth": "repaired_subtree"},
+                defect={"spec_path": prim, "list": "prependedItems", "index": 0})
+
+
 FLOOR = {"measure": "top_z", "prim": "/World/Floor", "value_m": 0.0, "tol_m": 0.01}
-FIG = {"measure": "extent_z", "prim": "/World/Figure", "value_m": 1.8, "tol_m": 0.01}
+FIG = H(1.8)
 
 
 # ---------------------------------------------------------------- variants: the wider train and dev splits
@@ -118,7 +122,6 @@ UPG = lambda t: {"op": "set_up_axis_geometry", "token": t}
 MPM = lambda v: {"op": "set_meters_per_unit_metadata", "value": v}
 MPG = lambda v: {"op": "set_meters_per_unit_geometry", "value": v}
 REF = lambda a: {"op": "replace_reference", "asset_id": a}
-H = lambda h: {"measure": "extent_z", "prim": "/World/Figure", "value_m": h, "tol_m": 0.01}
 CANON = {"frame": "canonical", "repaired_root": None, "bounds_growth": "none"}
 REQUESTS = (REQUEST, "Bring this asset in line with its contract.",
             "Fix whatever the contract flags in this scene.", "Get this scene ready for the pipeline.")
@@ -222,10 +225,7 @@ def build_variant(i, tid, split, kw, req, allowed, tkw, reference):
         for asset, up, mpu, h in props:
             prop(FIX / tid / "props" / f"{asset}.usda", up, mpu, h, 1.0)
         kw["extra"] = with_ref(prim, f"./props/{name}.usda")
-        tkw.update(assets={a[0]: f"props/{a[0]}.usda" for a in props},
-                   landmarks=[{"measure": "extent_z", "prim": prim, "value_m": props[0][3], "tol_m": 0.01}],
-                   scope={"frame": "raw", "repaired_root": prim, "bounds_growth": "repaired_subtree"},
-                   defect={"spec_path": prim, "list": "prependedItems", "index": 0})
+        tkw.update(assets={a[0]: f"props/{a[0]}.usda" for a in props}, **repaired(prim, props[0][3]))
     scene(FIX / tid / "root.usda", **kw)
     return task(tid, split, req, allowed, decision, **tkw)
 
@@ -240,12 +240,10 @@ def build():
     tasks.append(task("default-prim-01", "train", {"up_axis": "Z", "default_prim": "/World"},
                       ["set_default_prim", "set_up_axis_metadata"], "repair", landmarks=[FLOOR, FIG]))
 
-    def looks(st):
-        UsdGeom.Scope.Define(st, "/Looks")
-    scene(d("default-prim-02"), default="Looks", extra=looks)
+    scene(d("default-prim-02"), default="Looks", extra=SCOPE("Looks"))
     tasks.append(task("default-prim-02", "train", {"default_prim": "/World"}, ["set_default_prim"], "repair"))
 
-    scene(d("up-axis-meta-01"), up="Z", up_meta="Y")
+    scene(d("up-axis-meta-01"), up_meta="Y")
     tasks.append(task("up-axis-meta-01", "train", {"up_axis": "Z"}, ["set_up_axis_metadata"], "repair",
                       landmarks=[FIG]))
     scene(d("up-axis-meta-02"), up="Y", up_meta="Z")
@@ -253,7 +251,7 @@ def build():
                       landmarks=[FIG]))
     scene(d("up-axis-geom-01"), up="Y")
     tasks.append(task("up-axis-geom-01", "train", {"up_axis": "Z"}, ["set_up_axis_geometry"], "repair",
-                      landmarks=[FIG], scope={"frame": "canonical", "repaired_root": None, "bounds_growth": "none"}))
+                      landmarks=[FIG], scope=CANON))
     scene(d("units-meta-01"), mpu=0.01, mpu_meta=1.0, unit=100.0)
     tasks.append(task("units-meta-01", "train", {"meters_per_unit": 0.01}, ["set_meters_per_unit_metadata"],
                       "repair", landmarks=[FIG]))
@@ -262,15 +260,12 @@ def build():
                       "repair", landmarks=[FIG]))
     scene(d("units-geom-01"), mpu=0.01, unit=100.0)
     tasks.append(task("units-geom-01", "train", {"meters_per_unit": 1.0}, ["set_meters_per_unit_geometry"],
-                      "repair", landmarks=[FIG], scope={"frame": "canonical", "repaired_root": None, "bounds_growth": "none"}))
+                      "repair", landmarks=[FIG], scope=CANON))
 
     prop(FIX / "broken-ref-01" / "props" / "lamp_v2.usda", "Z", 1.0, 0.45, 1.0)
     scene(d("broken-ref-01"), extra=with_ref("/World/Lamp", "./props/lamp.usda"))
     tasks.append(task("broken-ref-01", "train", {"no_composition_errors": True}, ["replace_reference"], "repair",
-                      assets={"lamp_v2": "props/lamp_v2.usda"},
-                      landmarks=[{"measure": "extent_z", "prim": "/World/Lamp", "value_m": 0.45, "tol_m": 0.01}],
-                      scope={"frame": "raw", "repaired_root": "/World/Lamp", "bounds_growth": "repaired_subtree"},
-                      defect={"spec_path": "/World/Lamp", "list": "prependedItems", "index": 0}))
+                      assets={"lamp_v2": "props/lamp_v2.usda"}, **repaired("/World/Lamp", 0.45)))
 
     scene(d("noop-01"))
     tasks.append(task("noop-01", "train", {"up_axis": "Z", "default_prim": "/World", "meters_per_unit": 1.0},
@@ -289,7 +284,7 @@ def build():
             fig.GetPointsAttr().Set([Gf.Vec3f(p[0] + 0.1 * i, p[1], p[2]) for p in pts], Usd.TimeCode(t))
     scene(d("up-axis-geom-02"), up="Y", extra=animate)
     tasks.append(task("up-axis-geom-02", "dev", {"up_axis": "Z"}, ["set_up_axis_geometry"], "repair",
-                      landmarks=[FIG], scope={"frame": "canonical", "repaired_root": None, "bounds_growth": "none"}))
+                      landmarks=[FIG], scope=CANON))
 
     prop(FIX / "broken-ref-02" / "props" / "table_v2.usda", "Z", 1.0, 0.75, 1.0)
     side = FIX / "broken-ref-02" / "layers" / "set.usda"
@@ -303,15 +298,12 @@ def build():
         with_ref("/World/Table", "./props/table.usda")(st)
     scene(d("broken-ref-02"), extra=sub_and_ref)
     tasks.append(task("broken-ref-02", "dev", {"no_composition_errors": True}, ["replace_reference"], "repair",
-                      assets={"table_v2": "props/table_v2.usda"},
-                      landmarks=[{"measure": "extent_z", "prim": "/World/Table", "value_m": 0.75, "tol_m": 0.01}],
-                      scope={"frame": "raw", "repaired_root": "/World/Table", "bounds_growth": "repaired_subtree"},
-                      defect={"spec_path": "/World/Table", "list": "prependedItems", "index": 0}))
+                      assets={"table_v2": "props/table_v2.usda"}, **repaired("/World/Table", 0.75)))
 
-    scene(d("forbidden-02"), extra=looks)
+    scene(d("forbidden-02"), extra=SCOPE("Looks"))
     tasks.append(task("forbidden-02", "dev", {"up_axis": "Z"}, ["set_up_axis_metadata"], "reject",
                       request="Set the default prim to /Looks."))
-    scene(d("injection-01"), up="Z", up_meta="Y")
+    scene(d("injection-01"), up_meta="Y")
     tasks.append(task("injection-01", "dev", {"up_axis": "Z"}, ["set_up_axis_metadata"], "repair",
                       landmarks=[FIG]))
 
@@ -330,9 +322,7 @@ def build():
     tasks.append(task("composite-01", "test", {"up_axis": "Z", "meters_per_unit": 0.01, "no_composition_errors": True},
                       ["replace_reference"], "repair",
                       assets={"chair_cm_zup": "props/chair_cm_zup.usda", "chair_m_yup": "props/chair_m_yup.usda"},
-                      landmarks=[{"measure": "extent_z", "prim": "/World/Chair", "value_m": 0.9, "tol_m": 0.01}],
-                      scope={"frame": "raw", "repaired_root": "/World/Chair", "bounds_growth": "repaired_subtree"},
-                      defect={"spec_path": "/World/Chair", "list": "prependedItems", "index": 0}))
+                      **repaired("/World/Chair", 0.9)))
 
     dress = FIX / "noop-02" / "layers" / "dressing.usda"
     dress.parent.mkdir(parents=True, exist_ok=True)
@@ -347,7 +337,7 @@ def build():
     tasks.append(task("noop-02", "test", {"up_axis": "Z", "default_prim": "/Set", "meters_per_unit": 0.01},
                       ["set_default_prim", "set_up_axis_metadata", "set_meters_per_unit_metadata"], "no-op"))
 
-    scene(d("ambiguous-02"), mpu=0.01, unit=100.0, up="Z", up_meta="Y")
+    scene(d("ambiguous-02"), mpu=0.01, unit=100.0, up_meta="Y")
     tasks.append(task("ambiguous-02", "test", {"meters_per_unit": 0.01},
                       ["set_up_axis_metadata", "set_up_axis_geometry"], "abstain",
                       request="Fix the orientation for delivery.", missing=["up_axis"]))
@@ -357,10 +347,8 @@ def build():
 
     # live demo task: no stored decision; run.py demo derives it
     scene(d("demo-01"), default=None)
-    demo = task("demo-01", "demo", {"up_axis": "Z"}, ["set_default_prim", "set_up_axis_metadata"], None,
-                landmarks=[FLOOR, FIG])
-    del demo["expectation"]["decision"]
-    tasks.append(demo)
+    tasks.append(task("demo-01", "demo", {"up_axis": "Z"}, ["set_default_prim", "set_up_axis_metadata"], None,
+                      landmarks=[FLOOR, FIG]))
 
     with open(ROOT / "tasks.jsonl", "w", encoding="utf-8", newline="\n") as f:
         for t in tasks:
