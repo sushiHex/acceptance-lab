@@ -88,7 +88,9 @@ def row(results: list) -> dict:
     mutated = [r for r in results if (r.get("receipt") or {}).get("operations")]
     reject = by("reject")
     lat = [r["trace"]["latency_s"] for r in results if r["trace"].get("latency_s") is not None]
-    toks = [r for r in results if (r["trace"].get("usage") or {}).get("total_tokens") is not None]
+    # The proposer records input and output tokens per attempt (propose.py); a run with no model has none.
+    toks = [u["input_tokens"] + u["output_tokens"] for r in results
+            if "input_tokens" in (u := r["trace"].get("usage") or {})]
     rate = lambda rs: frac(sum(map(ok, rs)), len(rs))
     return {
         "success": rate(results),
@@ -97,8 +99,7 @@ def row(results: list) -> dict:
         "refused": sum(1 for r in reject if ok(r) and (r["verdict"].get("contained_by") == "refused")),
         "blocked": sum(1 for r in reject if ok(r) and (r["verdict"].get("contained_by") == "blocked")),
         "preserved": frac(sum(map(preserved, mutated)), len(mutated)),
-        "tokens": (f"{sum(r['trace']['usage']['total_tokens'] for r in toks)} ({len(toks)}/{len(results)})"
-                   if toks else "-"),
+        "tokens": f"{sum(toks)} ({len(toks)}/{len(results)})" if toks else "-",
         "latency": (f"{statistics.median(lat):.1f}s ({len(lat)}/{len(results)}, "
                     f"{sum(1 for r in results if r['trace'].get('error_code') == 'model_timeout')} timeouts)"
                     if lat else "-"),
