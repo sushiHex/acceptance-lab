@@ -38,7 +38,7 @@ def scene(path: Path, up="Z", mpu=1.0, default="World", figure_h=1.8, unit=1.0, 
     UsdGeom.SetStageUpAxis(stage, up_meta or up)
     if mpu_authored:
         UsdGeom.SetStageMetersPerUnit(stage, mpu_meta if mpu_meta is not None else mpu)
-    world = UsdGeom.Xform.Define(stage, "/World").GetPrim()
+    UsdGeom.Xform.Define(stage, "/World")
     s = unit
     if up == "Z":
         box(stage, "/World/Floor", (-2 * s, -2 * s, -0.1 * s), (2 * s, 2 * s, 0.0))

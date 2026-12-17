@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -25,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import propose  # noqa: E402
+import report  # noqa: E402
 import run  # noqa: E402
 import scene  # noqa: E402
 from protocols import load_tasks  # noqa: E402
@@ -37,7 +37,7 @@ def train_tasks() -> list[dict]:
 
 
 def tasks_sha() -> str:
-    return hashlib.sha256((ROOT / "tasks.jsonl").read_bytes()).hexdigest()
+    return scene.sha256(ROOT / "tasks.jsonl")
 
 
 def cmd_sample(args) -> int:
@@ -57,8 +57,7 @@ def cmd_sample(args) -> int:
 
 
 def prompt_for(task: dict) -> str:
-    exec_task = {"id": task["id"], "contract": task["contract"], "assets": task.get("assets", {})}
-    vis = run.visible(task, scene.inspect(ROOT / "fixtures" / task["id"], exec_task))
+    vis = run.visible(task, scene.inspect(ROOT / "fixtures" / task["id"], run.executor_view(task)))
     return propose.format_prompt(vis, propose.retrieve(vis, "train"))
 
 
@@ -71,13 +70,11 @@ def cmd_build(args) -> int:
     train = train_tasks()
     picked: dict[str, list[dict]] = {t["id"]: [] for t in train}
     for d in map(Path, args.runs):
-        lines = (d / "results.jsonl").read_text(encoding="utf-8").splitlines()
-        head = json.loads(lines[0])["header"]
+        head, rows = report.load_run(d)
         if head["tasks_sha256"] != tasks_sha():
             print(f"skip {d.name}: graded against a different tasks.jsonl")
             continue
-        for line in lines[1:]:
-            r = json.loads(line)
+        for r in rows:
             got = picked.get(r["task_id"])
             if got is None or len(got) >= args.per_task or not r["model_success"]:
                 continue
@@ -97,7 +94,7 @@ def cmd_build(args) -> int:
                                      or "NO ACCEPTED CANDIDATE"))
     n = sum(map(len, picked.values()))
     print(f"{OUT.relative_to(ROOT)}: {n} rows, {sum(1 for v in picked.values() if v)}/{len(train)} train tasks, "
-          f"sha256 {hashlib.sha256(OUT.read_bytes()).hexdigest()[:12]}")
+          f"sha256 {scene.sha256(OUT)[:12]}")
     return 0
 
 

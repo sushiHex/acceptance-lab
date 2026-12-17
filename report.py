@@ -120,7 +120,7 @@ def cohort(runs_dir: Path):
     latest = {}
     for d, head, res in runs:
         if head["tasks_sha256"] == sha:
-            latest[head["label"]] = (d, [r for r in res if r["split"] == "test"])
+            latest[head["label"]] = (d, res)
     return sha, latest
 
 
@@ -184,12 +184,11 @@ def build(runs_dir: Path) -> Path:
         label = cfg["label"]
         if label in latest:
             run_dir, res = latest[label]
-            rw = row(res)
+            rw = row([r for r in res if r["split"] == "test"])
             rw["reject"] = f"{rw['reject']} (refused {rw['refused']}, blocked {rw['blocked']})"
             cells = "".join(f"<td>{esc(rw[c])}</td>" for c in COLS)
             body.append(f'<tr><td><a href="#c{i}">{esc(label)}</a></td>{cells}</tr>')
-            all_res = [r for r in load_run(run_dir)[1]]
-            views = "".join(attempt_view(i, j, run_dir, r, tasks) for j, r in enumerate(all_res) if r["split"] == "test")
+            views = "".join(attempt_view(i, j, run_dir, r, tasks) for j, r in enumerate(res) if r["split"] == "test")
             sections.append(f'<section id="c{i}"><h2>{esc(label)}</h2><p class="note">run {esc(run_dir.name)}</p>{views}</section>')
         else:
             reason = cfg.get("not_run", "not run yet")

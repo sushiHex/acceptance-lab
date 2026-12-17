@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import scene  # noqa: E402
+from protocols import load_tasks  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -97,7 +98,7 @@ def run_attempt(task: dict, proposal: dict, base: Path) -> dict:
 
 
 def main() -> int:
-    tasks = [json.loads(l) for l in (ROOT / "tasks.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    tasks = list(load_tasks().values())
     base = Path(tempfile.mkdtemp(prefix="controls-"))
     bad = 0
     # Coverage: every benchmark task has both controls, every control names a real task and fixture.

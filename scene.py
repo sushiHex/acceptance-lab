@@ -11,7 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
-from pxr import Ar, Gf, Sdf, Usd, UsdGeom, UsdUtils
+from pxr import Ar, Gf, Sdf, Usd, UsdGeom
 
 OPS = {
     "set_default_prim": "prim_path",

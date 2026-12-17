@@ -1,5 +1,4 @@
 """Print which checks fail for each wrong control, so a fail control is seen to fail for its reason."""
-import json
 import shutil
 import sys
 import tempfile
@@ -8,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controls  # noqa: E402
 
-tasks = [json.loads(l) for l in (controls.ROOT / "tasks.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+tasks = list(controls.load_tasks().values())
 base = Path(tempfile.mkdtemp(prefix="why-"))
 try:
     for t in tasks:
