@@ -75,7 +75,6 @@ with open(p, "w", newline="\n") as f:
     f.write(src)
 before = open(p, "rb").read()
 lay2 = Sdf.Layer.FindOrOpen(p)
-lay2.SetDirty = None  # no-op marker; we force a save path below
 exported = lay2.ExportToString()
 report("ExportToString of an untouched fixture equals the file", exported.encode() == before,
        "if FAIL, freeze fixtures as exported text so diffs stay small")
