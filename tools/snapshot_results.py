@@ -20,9 +20,9 @@ OUT = ROOT / "results"
 
 def summarize(path: Path) -> str:
     header, rows = report.load_run(path.parent)
-    accepted = sum((r.get("verdict") or {}).get("grade") == "accepted" for r in rows)
-    success = sum(scene.model_success(r.get("verdict"), r.get("receipt")) for r in rows)
     fails = [r["task_id"] for r in rows if (r.get("verdict") or {}).get("grade") != "accepted"]
+    accepted = len(rows) - len(fails)
+    success = sum(scene.model_success(r.get("verdict"), r.get("receipt")) for r in rows)
     return (f"{path.parent.name:<34} {header.get('split') or header.get('kind'):<8} "
             f"accepted {accepted}/{len(rows)}  model success {success}/{len(rows)}  failed {fails}")
 

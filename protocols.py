@@ -32,6 +32,14 @@ def contract_sha(contract: dict) -> str:
     return hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
 
 
+def attempt_manifest(attempt_dir: Path, attempt_id: str, task: dict) -> dict:
+    """What finalize records: this attempt id bound to the task, contract, proposal, receipt and candidate."""
+    return {"attempt": attempt_id, "task_id": task["id"], "contract_sha256": contract_sha(task["contract"]),
+            "proposal_sha256": scene.sha256(attempt_dir / "proposal.json"),
+            "receipt_sha256": scene.sha256(attempt_dir / "receipt.json"),
+            "candidate": scene.bundle_hashes(attempt_dir / "candidate")}
+
+
 def binding_error(manifest: dict, attempt_id: str, entry: dict, t: dict, attempt_dir: Path) -> str | None:
     """The executor's manifest must bind this attempt id to this task, contract, proposal, receipt
     and candidate. Any disagreement means the directory is not this attempt's."""
@@ -72,11 +80,7 @@ def serve_mcp() -> None:
         receipt = scene.apply(attempt / "candidate", task, proposal, execution_allowed)
         (attempt / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
         (attempt / "proposal.json").write_text(json.dumps(proposal, indent=2), encoding="utf-8")
-        manifest = {"attempt": os.environ["ACCEPTANCE_ATTEMPT_ID"], "task_id": task["id"],
-                    "contract_sha256": contract_sha(task["contract"]),
-                    "proposal_sha256": scene.sha256(attempt / "proposal.json"),
-                    "receipt_sha256": scene.sha256(attempt / "receipt.json"),
-                    "candidate": scene.bundle_hashes(attempt / "candidate")}
+        manifest = attempt_manifest(attempt, os.environ["ACCEPTANCE_ATTEMPT_ID"], task)
         (attempt / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         if any(o["status"] != "permitted" for o in receipt["operations"]):
             raise ValueError(json.dumps({"blocked": receipt["operations"]}))

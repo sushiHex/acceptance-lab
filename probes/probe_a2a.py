@@ -68,10 +68,10 @@ async def main():
         body = await asyncio.to_thread(
             lambda: urllib.request.urlopen(f"{URL}/.well-known/agent-card.json", timeout=5).read())
         served = json.loads(body)
-        print(f"INFO  agent card served: name={served.get('name')} skills={[s.get('id') for s in served.get('skills', [])]}")
+        skills = [s.get("id") for s in served.get("skills", [])]
+        print(f"INFO  agent card served: name={served.get('name')} skills={skills}")
         ok &= served.get("name") == "judge"
 
-        skills = [s.get("id") for s in served.get("skills", [])]
         ifaces = served.get("supportedInterfaces") or served.get("supported_interfaces") or []
         ok &= skills == ["grade_attempt"] and served.get("version") == "0.0.1" and bool(ifaces)
         print(f"INFO  card version={served.get('version')} interfaces={ifaces}")
