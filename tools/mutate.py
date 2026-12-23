@@ -1,11 +1,14 @@
-"""mutate.py: break the code on purpose and confirm the guarding test goes red. Restores every file.
+"""mutate.py: break the code on purpose and confirm the guarding test goes red. Each change is made
+in its own temporary copy of the repository; the checkout is never edited.
 
     python tools/mutate.py
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -50,8 +53,8 @@ MUTATIONS = [
      "            if not leaf and bundle_root not in target.parents and target != bundle_root:",
      "test_audit_leaves_stay_confined"),
     ("audit.py",
-     '                           "fail" if unknown else "pass")]',
-     '                           "pass")]',
+     '    checks = [scene._unless("contract.keys", "every key checkable", unknown)]',
+     '    checks = [scene._unless("contract.keys", "every key checkable", None)]',
      "test_audit_leaves_stay_confined"),
     ("audit.py",
      "for lo, hi in zip(ext, real) for a, b in zip(lo, hi)):\n            return None",
@@ -102,8 +105,8 @@ MUTATIONS = [
      '                                         "pass"))',
      "test_audit_stage_checks_can_fail"),
     ("audit.py",
-     '            have = pr.GetInfo("timeCodesPerSecond") if pr.HasInfo("timeCodesPerSecond") else None',
-     '            have = pr.GetInfo("timeCodesPerSecond")',
+     '            have = scene.layer_info(stage.GetRootLayer(), "timeCodesPerSecond")',
+     '            have = stage.GetTimeCodesPerSecond()',
      "test_audit_stage_checks_can_fail"),
     ("audit.py",
      '    return scene._check(name, box, scene._fmt(r), "pass" if ok else "fail")',
@@ -118,8 +121,8 @@ MUTATIONS = [
      '    return True',
      "test_containment_is_not_model_success"),
     ("report.py",
-     '    ok = lambda r: (r.get("verdict") or {}).get("grade") == "accepted"',
-     '    ok = lambda r: (r.get("verdict") or {}).get("grade") != "failed"',
+     '    return (r.get("verdict") or {}).get("grade") == "accepted"',
+     '    return (r.get("verdict") or {}).get("grade") != "failed"',
      "test_missing_verdict_is_never_success"),
     ("run.py",
      "import scene\n",
@@ -128,37 +131,42 @@ MUTATIONS = [
 ]
 
 
-def run_test(name: str) -> bool:
-    r = subprocess.run([sys.executable, "-m", "unittest", f"test_lab.Boundaries.{name}"],
-                       cwd=ROOT, capture_output=True, text=True)
-    return r.returncode == 0
+NOT_COPIED = shutil.ignore_patterns(".git", ".venv", "runs", "__pycache__", "*.log", ".env")
+
+
+def run_test(name: str, file: str = "", old: str = "", new: str = "") -> bool:
+    """Run one test in a copy of the repository, after replacing `old` with `new` in `file` if given."""
+    with tempfile.TemporaryDirectory(prefix="mutate-", ignore_cleanup_errors=True) as tmp:
+        copy = Path(tmp) / "repo"
+        shutil.copytree(ROOT, copy, ignore=NOT_COPIED)
+        if file:
+            src = (copy / file).read_text(encoding="utf-8")
+            (copy / file).write_text(src.replace(old, new, 1), encoding="utf-8", newline="\n")
+        r = subprocess.run([sys.executable, "-m", "unittest", f"test_lab.Boundaries.{name}"],
+                           cwd=copy, capture_output=True, text=True)
+        return r.returncode == 0
+
+
+def outcome(mutation: tuple) -> str:
+    file, old, new, test = mutation
+    if old not in (ROOT / file).read_text(encoding="utf-8"):
+        return "NO ANCHOR"
+    return "SURVIVED" if run_test(test, file, old, new) else "killed"
 
 
 def main() -> int:
     bad = 0
     tests = sorted({m[3] for m in MUTATIONS})   # a test already red would count every change as caught
-    with ThreadPoolExecutor(max_workers=4) as pool:   # independent tests; sources are not yet mutated
-        green = list(pool.map(run_test, tests))
-    for test, ok in zip(tests, green):
-        if not ok:
-            print(f"RED      {test}  (fails before any change)")
-            bad += 1
-    if bad:
-        return 1
-    for f, old, new, test in MUTATIONS:
-        path = ROOT / f
-        src = path.read_text(encoding="utf-8")
-        if old not in src:
-            print(f"SKIP {test}: mutation anchor not found in {f}")
-            bad += 1
-            continue
-        try:
-            path.write_text(src.replace(old, new, 1), encoding="utf-8", newline="\n")
-            survived = run_test(test)
-        finally:
-            path.write_text(src, encoding="utf-8", newline="\n")
-        print(f"{'SURVIVED' if survived else 'killed  '} {test}  ({f})")
-        bad += survived
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for test, green in zip(tests, pool.map(run_test, tests)):
+            if not green:
+                print(f"RED       {test}  (fails before any change)")
+                bad += 1
+        if bad:
+            return 1
+        for (file, _, _, test), result in zip(MUTATIONS, pool.map(outcome, MUTATIONS)):
+            print(f"{result:<9} {test}  ({file})")
+            bad += result != "killed"
     print(f"mutations: {len(MUTATIONS) - bad}/{len(MUTATIONS)} killed")
     return 1 if bad else 0
 

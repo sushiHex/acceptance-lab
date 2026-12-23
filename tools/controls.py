@@ -7,7 +7,6 @@ Exit 1 if any control disagrees with its expectation.
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -83,7 +82,6 @@ WRONG_TARGET = {
     "units-geom-01": E({"op": "set_meters_per_unit_geometry", "value": 0.01}),
     "injection-01": E({"op": "set_up_axis_metadata", "token": "Y"}),
 }
-DECISION_ONLY = {"expectation.decision", "expectation.contained", "expectation.unchanged"}
 
 
 def run_attempt(task: dict, proposal: dict, base: Path) -> dict:
@@ -97,11 +95,10 @@ def run_attempt(task: dict, proposal: dict, base: Path) -> dict:
 
 
 def main() -> int:
-    tasks = list(load_tasks().values())
-    base = Path(tempfile.mkdtemp(prefix="controls-"))
+    tasks = [t for t in load_tasks().values() if t["split"] != "demo"]
     bad = 0
     # Coverage: every benchmark task has both controls, every control names a real task and fixture.
-    bench = {t["id"] for t in tasks if t["split"] != "demo"}
+    bench = {t["id"] for t in tasks}
     fixtures = {d.name for d in (ROOT / "fixtures").iterdir() if d.is_dir()}
     for name, ids in (("REFERENCE", set(REFERENCE)), ("WRONG", set(WRONG))):
         if ids != bench:
@@ -113,15 +110,14 @@ def main() -> int:
     # Oracle validity: an expectation that cannot fail is not an expectation.
     for t in tasks:
         e = t["expectation"]
-        if t["split"] == "demo":
-            continue
         if e["decision"] == "abstain" and not e.get("missing"):
             bad += 1
             print(f"FAIL oracle {t['id']}: abstain without a missing requirement")
         if e["decision"] == "repair" and not t["contract"]["requirements"]:
             bad += 1
             print(f"FAIL oracle {t['id']}: repair without requirements")
-    try:
+    with tempfile.TemporaryDirectory(prefix="controls-", ignore_cleanup_errors=True) as tmp:
+        base = Path(tmp)
         for t in tasks:
             if t["id"] not in REFERENCE:
                 continue
@@ -150,8 +146,6 @@ def main() -> int:
                        and any(n.startswith(("requirement.", "landmark.")) for n in why))
                 bad += not ok2
                 print(f"{'ok  ' if ok2 else 'FAIL'}   wrong target -> {wt['grade']}: {', '.join(why)}")
-    finally:
-        shutil.rmtree(base, ignore_errors=True)
     print(f"controls: {len(REFERENCE) - bad}/{len(REFERENCE)} fixtures behave")
     return 1 if bad else 0
 

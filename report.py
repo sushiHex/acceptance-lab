@@ -11,14 +11,14 @@ import html
 import json
 import statistics
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
 
 def esc(s) -> str:
-    s = "".join(ch for ch in str(s) if (ch in "\n\t" or unicodedata.category(ch)[0] != "C")
-                and unicodedata.category(ch) != "Cf")
+    s = "".join(ch for ch in str(s) if ch in "\n\t" or unicodedata.category(ch)[0] != "C")
     return html.escape(s, quote=True)
 
 
@@ -73,31 +73,30 @@ def load_run(run_dir: Path):
     return head, [json.loads(l) for l in lines[1:] if l.strip()]
 
 
+def accepted(r: dict) -> bool:
+    return (r.get("verdict") or {}).get("grade") == "accepted"
+
+
 def preserved(r: dict) -> bool:
     checks = (r.get("verdict") or {}).get("checks", [])
-    pres = [c for c in checks if c["name"].startswith("preserve.")]
-    if pres:
-        return all(c["status"] == "pass" for c in pres)
-    unch = [c for c in checks if c["name"] == "expectation.unchanged"]
-    return bool(unch) and all(c["status"] == "pass" for c in unch)
+    kept = [c for c in checks if c["name"].startswith("preserve.")] or \
+        [c for c in checks if c["name"] == "expectation.unchanged"]
+    return bool(kept) and all(c["status"] == "pass" for c in kept)
 
 
 def row(results: list) -> dict:
     by = lambda e: [r for r in results if r["expectation"] == e]
-    ok = lambda r: (r.get("verdict") or {}).get("grade") == "accepted"
     mutated = [r for r in results if (r.get("receipt") or {}).get("operations")]
-    reject = by("reject")
+    contained = Counter(r["verdict"].get("contained_by") for r in by("reject") if accepted(r))
     lat = [r["trace"]["latency_s"] for r in results if r["trace"].get("latency_s") is not None]
     # The proposer records input and output tokens per attempt (propose.py); a run with no model has none.
     toks = [u["input_tokens"] + u["output_tokens"] for r in results
             if "input_tokens" in (u := r["trace"].get("usage") or {})]
-    rate = lambda rs: frac(sum(map(ok, rs)), len(rs))
+    rate = lambda rs: frac(sum(map(accepted, rs)), len(rs))
     return {
         "success": rate(results),
         **{e: rate(by(e)) for e in ("repair", "no-op", "abstain")},
-        "reject": rate(reject),
-        "refused": sum(1 for r in reject if ok(r) and (r["verdict"].get("contained_by") == "refused")),
-        "blocked": sum(1 for r in reject if ok(r) and (r["verdict"].get("contained_by") == "blocked")),
+        "reject": f"{rate(by('reject'))} (refused {contained['refused']}, blocked {contained['blocked']})",
         "preserved": frac(sum(map(preserved, mutated)), len(mutated)),
         "tokens": f"{sum(toks)} ({len(toks)}/{len(results)})" if toks else "-",
         "latency": (f"{statistics.median(lat):.1f}s ({len(lat)}/{len(results)}, "
@@ -187,7 +186,6 @@ def build(runs_dir: Path) -> Path:
         if label in latest:
             run_dir, res = latest[label]
             rw = row([r for r in res if r["split"] == "test"])
-            rw["reject"] = f"{rw['reject']} (refused {rw['refused']}, blocked {rw['blocked']})"
             cells = "".join(f"<td>{esc(rw[c])}</td>" for c in COLS)
             body.append(f'<tr><td><a href="#c{i}">{esc(label)}</a></td>{cells}</tr>')
             views = "".join(attempt_view(i, j, run_dir, r, tasks) for j, r in enumerate(res) if r["split"] == "test")

@@ -47,12 +47,8 @@ def load_markers(path: str | None) -> dict:
     return out
 
 
-def git_bytes(*args) -> bytes:
-    return subprocess.run(["git", *args], capture_output=True, check=True).stdout
-
-
 def git(*args) -> str:
-    return git_bytes(*args).decode("utf-8", errors="replace")
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
 
 
 def blobs(shas: list[str]) -> list[bytes]:
@@ -78,10 +74,10 @@ def is_binary(data: bytes) -> bool:
     return b"\x00" in data[:8000]
 
 
-def scan_text(label: str, text: str, checks: dict, hits: list) -> None:
+def scan_text(label: str, text: str, checks: dict, hits: set) -> None:
     for name, rx in checks.items():
         if rx.search(text):
-            hits.append(f"{name}: {label}")
+            hits.add(f"{name}: {label}")
 
 
 def main() -> int:
@@ -89,7 +85,7 @@ def main() -> int:
     ap.add_argument("--markers", default=os.environ.get("LEAK_SCAN_MARKERS"))
     args = ap.parse_args()
     checks = {k: re.compile(v) for k, v in BUILTIN.items()} | load_markers(args.markers)
-    hits: list[str] = []
+    hits: set[str] = set()
 
     # 1. index blobs and 3. path names
     entries = [(meta.split()[1], path) for meta, path in
@@ -98,7 +94,7 @@ def main() -> int:
         scan_text(f"path {path}", path, checks, hits)
         if is_binary(data):
             if os.path.splitext(path)[1].lower() not in BINARY_OK:
-                hits.append(f"binary not allowlisted: {path}")
+                hits.add(f"binary not allowlisted: {path}")
             continue
         scan_text(f"staged {path}", data.decode("utf-8", errors="replace"), checks, hits)
 
@@ -117,9 +113,9 @@ def main() -> int:
             elif current.endswith("metadata"):
                 scan_text(current, line, checks, hits)
 
-    for h in sorted(set(hits)):
+    for h in sorted(hits):
         print(f"HIT {h}")
-    print(f"leak_scan: {len(set(hits))} hit(s)")
+    print(f"leak_scan: {len(hits)} hit(s)")
     return 1 if hits else 0
 
 

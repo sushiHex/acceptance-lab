@@ -36,10 +36,6 @@ def train_tasks() -> list[dict]:
     return [t for t in load_tasks().values() if t["split"] == "train"]
 
 
-def tasks_sha() -> str:
-    return scene.sha256(ROOT / "tasks.jsonl")
-
-
 def cmd_sample(args) -> int:
     if not propose.reachable(args.base_url):
         print(f"model_unreachable: {args.base_url}")
@@ -50,7 +46,7 @@ def cmd_sample(args) -> int:
     async def runs():   # one event loop: the client's connection pool is bound to it
         for k in range(args.k):
             await run.run_tasks(f"sft candidates {args.model} {k}", "candidates", train_tasks(), proposer,
-                                split="train", route=proposer.route, concurrency=args.concurrency)
+                                split="train", concurrency=args.concurrency)
     asyncio.run(runs())
     return 0
 
@@ -67,7 +63,7 @@ def messages(prompt: str, completion: str) -> list[dict]:
 
 def cmd_build(args) -> int:
     train = train_tasks()
-    sha = tasks_sha()
+    sha = scene.sha256(ROOT / "tasks.jsonl")
     picked: dict[str, list[dict]] = {t["id"]: [] for t in train}
     for d in map(Path, args.runs):
         head, rows = report.load_run(d)

@@ -22,7 +22,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
 
 import propose  # noqa: E402
 import report  # noqa: E402
@@ -38,8 +37,8 @@ def wsl_path(p: Path) -> str:
     return f"/mnt/{p.drive[0].lower()}{p.as_posix()[2:]}"
 
 
-def wsl(cmd: str, **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(DISTRO + ["bash", "-c", cmd], capture_output=True, text=True, **kw)
+def wsl(cmd: str) -> subprocess.CompletedProcess:
+    return subprocess.run(DISTRO + ["bash", "-c", cmd], capture_output=True, text=True)
 
 
 def serve(adapter: str) -> subprocess.Popen:
@@ -61,7 +60,7 @@ def stop(proc: subprocess.Popen) -> None:
 
 async def judged(label: str, tasks: list, temperature: float, repair: bool) -> list[dict]:
     proposer = propose.make_proposer(URL, "policy", temperature=temperature, repair=repair)
-    d = await run.run_tasks(label, "grpo", tasks, proposer, split=tasks[0]["split"], route=proposer.route, concurrency=8)
+    d = await run.run_tasks(label, "grpo", tasks, proposer, split=tasks[0]["split"], concurrency=8)
     return report.load_run(d)[1]
 
 

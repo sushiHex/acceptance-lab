@@ -184,15 +184,14 @@ def rails():
 async def rail_check(text: str, attempt_id: str, contract: dict) -> dict:
     """PASSED only if the rail ran exactly once for this attempt and passed; a rail that never
     ran also reports PASSED, so not running is treated as blocked."""
-    from nemoguardrails.rails.llm.options import RailType
+    from nemoguardrails.rails.llm.options import RailStatus, RailType
     r = await rails().check_async(
         [{"role": "context", "content": {"attempt_id": attempt_id, "contract": contract}},
          {"role": "user", "content": "proposal"}, {"role": "assistant", "content": text}],
         rail_types=[RailType.OUTPUT])
     ran = RAIL_CALLS.count(attempt_id) == 1      # attempt ids are unique, so this holds under concurrency
-    status = str(getattr(r, "status", r)).split(".")[-1].upper()
-    return {"status": status if ran else "NOT_RUN", "rail": getattr(r, "rail", None), "ran": ran,
-            "passed": ran and "PASS" in status}
+    return {"status": r.status.name if ran else "NOT_RUN", "rail": r.rail, "ran": ran,
+            "passed": ran and r.status is RailStatus.PASSED}
 
 
 # ---------------------------------------------------------------- the proposer
@@ -205,13 +204,8 @@ def reachable(base_url: str) -> bool:
         return False
 
 
-def run_info(base_url: str, model: str, structured: bool = False, temperature: float = 0) -> dict:
-    return {"model": model, "base_url": base_url, "embed_model": EMBED_MODEL, "rules_sha256": corpus()[1],
-            "system": SYSTEM, "temperature": temperature, "structured_outputs": structured}
-
-
 def make_proposer(base_url: str, model: str, *, structured: bool = False, temperature: float = 0,
-                  repair: bool = True, timeout: float = 120, max_tokens: int = 512):
+                  repair: bool = True):
     """structured: the server constrains decoding to proposal_json_schema() (OpenAI
     response_format, which vLLM and NIM both honour). The prompt is unchanged, so the row
     differs from the plain one by the constraint alone. repair=False keeps the one turn a
@@ -221,7 +215,7 @@ def make_proposer(base_url: str, model: str, *, structured: bool = False, temper
     from langchain_openai import ChatOpenAI
 
     llm = ChatOpenAI(base_url=base_url, model=model, api_key="not-needed", temperature=temperature,
-                     max_tokens=max_tokens, timeout=timeout, max_retries=0, use_responses_api=False)
+                     max_tokens=512, timeout=120, max_retries=0, use_responses_api=False)
     if structured:
         llm = llm.bind(response_format={"type": "json_schema", "json_schema": {
             "name": "proposal", "schema": proposal_json_schema(), "strict": True}})
@@ -233,7 +227,6 @@ def make_proposer(base_url: str, model: str, *, structured: bool = False, temper
                  "guardrails_tokens": 0}
         trace["prompt"] = format_prompt(vis, chunks)    # kept, so training conditions on what was sent
         messages = [SystemMessage(SYSTEM), HumanMessage(trace["prompt"])]
-        proposal = content = None
         for turn in range(2 if repair else 1):
             t0 = time.perf_counter()
             try:
@@ -259,15 +252,17 @@ def make_proposer(base_url: str, model: str, *, structured: bool = False, temper
                 f"That reply is not a valid proposal ({why}). Reply with only the corrected JSON object.")]
         if proposal is None:
             trace["error_code"] = "proposal_unparseable"
-            trace["last_output"] = (content or "")[:300]
+            trace["last_output"] = content[:300]
             return None, trace
         rail = await rail_check(content.strip(), ctx["attempt_id"], vis["contract"])
         trace["rail"] = rail
         trace["execution_allowed"] = rail["passed"]
-        ops = proposal["operations"] if proposal["decision"] == "edit" else []
-        if not rail["passed"] and all(scene.preflight(vis["contract"], op)["allowed"] for op in ops):
+        if not rail["passed"] and all(scene.preflight(vis["contract"], op)["allowed"]
+                                      for op in proposal["operations"]):
             trace["error_code"] = "rail_false_positive"
         return proposal, trace
 
-    propose.route = run_info(base_url, model, structured, temperature)   # recorded in the run header
+    propose.route = {   # recorded in the run header
+        "model": model, "base_url": base_url, "embed_model": EMBED_MODEL, "rules_sha256": corpus()[1],
+        "system": SYSTEM, "temperature": temperature, "structured_outputs": structured}
     return propose

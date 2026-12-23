@@ -67,6 +67,14 @@ def prop(path: Path, up, mpu, h, unit):
     st.GetRootLayer().Save()
 
 
+def one_box(path: Path, prim, lo, hi):
+    """A layer holding one box, for a root layer to sublayer."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    st = Usd.Stage.CreateNew(str(path))
+    box(st, prim, lo, hi)
+    st.GetRootLayer().Save()
+
+
 def with_ref(prim_path, asset):
     def add(stage):
         p = stage.DefinePrim(prim_path, "Xform")
@@ -287,11 +295,7 @@ def build():
                       landmarks=[FIG], scope=CANON))
 
     prop(FIX / "broken-ref-02" / "props" / "table_v2.usda", "Z", 1.0, 0.75, 1.0)
-    side = FIX / "broken-ref-02" / "layers" / "set.usda"
-    side.parent.mkdir(parents=True, exist_ok=True)
-    sl = Usd.Stage.CreateNew(str(side))
-    box(sl, "/World/Rug", (-1, -1, 0.0), (1, 1, 0.01))
-    sl.GetRootLayer().Save()
+    one_box(FIX / "broken-ref-02" / "layers" / "set.usda", "/World/Rug", (-1, -1, 0.0), (1, 1, 0.01))
 
     def sub_and_ref(st):
         st.GetRootLayer().subLayerPaths.append("./layers/set.usda")
@@ -324,11 +328,7 @@ def build():
                       assets={"chair_cm_zup": "props/chair_cm_zup.usda", "chair_m_yup": "props/chair_m_yup.usda"},
                       **repaired("/World/Chair", 0.9)))
 
-    dress = FIX / "noop-02" / "layers" / "dressing.usda"
-    dress.parent.mkdir(parents=True, exist_ok=True)
-    ds = Usd.Stage.CreateNew(str(dress))
-    box(ds, "/Set/Crate", (0, 0, 0), (50, 50, 50))
-    ds.GetRootLayer().Save()
+    one_box(FIX / "noop-02" / "layers" / "dressing.usda", "/Set/Crate", (0, 0, 0), (50, 50, 50))
 
     def set_stage(st):
         st.GetRootLayer().subLayerPaths.append("./layers/dressing.usda")
