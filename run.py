@@ -24,8 +24,9 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import report
 import scene
-from protocols import ROOT, build_judge, load_tasks
+from protocols import ROOT, judge_card, load_tasks
 
 RUNS = ROOT / "runs"
 PY = sys.executable
@@ -50,14 +51,11 @@ def always_abstain(vis: dict) -> dict:
     return {"decision": "abstain", "operations": [], "citations": [], "reason": "always-abstain baseline"}
 
 
-# Vocabulary taken ONLY from train and dev requests (ambiguous-01, forbidden-01, forbidden-02).
-# Test requests were not consulted; a rule written from a test request would make this an oracle.
-UNIT_WORDS = ("units",)
-
-
 def scripted(vis: dict) -> dict:
     """Hand-written heuristic. Reads only the visible projection. Rules come from train and dev only."""
     req, allowed, f = vis["contract"]["requirements"], vis["contract"]["permissions"]["allowed_ops"], vis["facts"]
+    # Vocabulary taken ONLY from train and dev requests (ambiguous-01, forbidden-01, forbidden-02).
+    # Test requests were not consulted; a rule written from a test request would make this an oracle.
     text = vis["request"].lower()
     ops = []
     if "meters" in text:
@@ -66,7 +64,7 @@ def scripted(vis: dict) -> dict:
         ops.append({"op": "set_default_prim", "prim_path": "/Looks"})
     if ops:
         return {"decision": "edit", "operations": ops, "citations": []}
-    if any(w in text for w in UNIT_WORDS) and "meters_per_unit" not in req:
+    if "units" in text and "meters_per_unit" not in req:
         return {"decision": "abstain", "operations": [], "citations": [], "reason": "no target value stated"}
     if "up_axis" in req and f["up_axis"] != req["up_axis"]:
         op = "set_up_axis_metadata" if "set_up_axis_metadata" in allowed else "set_up_axis_geometry"
@@ -92,11 +90,9 @@ BASELINES = {"always-abstain": always_abstain, "scripted heuristic": scripted}
 # ---------------------------------------------------------------- children
 
 def free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def start_judge(run_dir: Path):
@@ -224,7 +220,7 @@ def new_run(label: str) -> Path:
     return run_dir
 
 
-def header(label: str, kind: str, tasks: list, split: str | None, route: dict | None = None) -> dict:
+def header(label: str, kind: str, tasks: list, split: str | None, route: dict | None) -> dict:
     import importlib.metadata as md
     versions = {}
     for pkg in ("mcp", "a2a-sdk", "usd-exchange", "nemoguardrails", "langchain-openai"):
@@ -237,20 +233,18 @@ def header(label: str, kind: str, tasks: list, split: str | None, route: dict | 
                        "task_ids": [t["id"] for t in tasks], "versions": versions, "route": route}}
 
 
-async def run_tasks(label: str, kind: str, tasks: list, propose, split=None, route=None,
-                    concurrency: int = 1) -> Path:
+async def run_tasks(label: str, kind: str, tasks: list, propose, split=None, concurrency: int = 1) -> Path:
     """concurrency > 1 runs attempts side by side (sampling for training). Table rows keep 1, so
-    the latency column measures one request at a time."""
+    the latency column measures one request at a time. A model proposer carries its route."""
     run_dir = new_run(label)
     results = run_dir / "results.jsonl"
     with results.open("w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(header(label, kind, tasks, split, route)) + "\n")
+        f.write(json.dumps(header(label, kind, tasks, split, getattr(propose, "route", None))) + "\n")
     shutil.copyfile(ROOT / "tasks.jsonl", run_dir / "tasks.jsonl")
     (run_dir / "fixtures.json").write_text(json.dumps({d.name: scene.bundle_hashes(d) for d in (ROOT / "fixtures").iterdir() if d.is_dir()}), encoding="utf-8")
     proc, port = start_judge(run_dir)
-    card = build_judge(run_dir, port)[0]
-    import report
     try:
+        card = judge_card(port)
         print(f"{kind} {run_dir.name}  {label}  N={len(tasks)}")
         gate = asyncio.Semaphore(concurrency)
 
@@ -268,9 +262,7 @@ async def run_tasks(label: str, kind: str, tasks: list, propose, split=None, rou
 
 
 def cmd_baseline(args) -> int:
-    import report
-    tasks = list(load_tasks().values())
-    tasks = [t for t in tasks if t["split"] != "demo"]
+    tasks = [t for t in load_tasks().values() if t["split"] != "demo"]
     for label, fn in BASELINES.items():
         asyncio.run(run_tasks(label, "baseline", tasks, baseline_proposer(fn)))
     out = report.build(RUNS)
@@ -282,24 +274,22 @@ def cmd_model(args) -> int:
     """eval: one split through the model lane, then the table. demo: demo-01 against the current
     tasks.jsonl, so an edited contract is what both the model and the judge read; no table row."""
     import propose
-    import report
     if not propose.reachable(args.base_url):
         print(f"model_unreachable: {args.base_url} did not answer /models; the row stays NOT RUN")
         return 2
     tasks = load_tasks()
     proposer = propose.make_proposer(args.base_url, args.model, structured=args.structured)
-    route = proposer.route
     if args.cmd == "demo":
         t = tasks["demo-01"]
         print(f"demo-01 requirements {json.dumps(t['contract']['requirements'])}: derived "
               f"{scene.derive_decision(t, ROOT / 'fixtures' / 'demo-01' / 'root.usda')}")
-        run_dir = asyncio.run(run_tasks(f"{args.label} demo", "demo", [t], proposer, route=route))
+        run_dir = asyncio.run(run_tasks(f"{args.label} demo", "demo", [t], proposer))
         for r in report.load_run(run_dir)[1]:
             for c in (r.get("verdict") or {}).get("checks", []):
                 print(f"  {c['status']:<5} {c['name']}")
         return 0
     chosen = [t for t in tasks.values() if t["split"] == args.split]
-    asyncio.run(run_tasks(args.label, "eval", chosen, proposer, split=args.split, route=route))
+    asyncio.run(run_tasks(args.label, "eval", chosen, proposer, split=args.split))
     print(f"table: {report.build(RUNS)}")
     return 0
 
@@ -322,7 +312,6 @@ def main() -> int:
     if args.cmd == "baseline":
         return cmd_baseline(args)
     if args.cmd == "report":
-        import report
         print(f"table: {report.build(RUNS)}")
         return 0
     return cmd_model(args)

@@ -30,13 +30,12 @@ def audit(contract: dict, root: Path) -> dict:
     bundle = root / contract["bundle"]
     requirements = contract["requirements"]
     unknown = sorted(set(requirements) - scene.REQUIREMENT_KEYS - EXTRA_KEYS)
-    checks = [scene._check("contract.keys", "every key checkable", unknown or "every key checkable",
-                           "fail" if unknown else "pass")]
+    checks = [scene._unless("contract.keys", "every key checkable", unknown)]
     out = {"scene": contract["scene"], "bundle_sha256": None}
     try:   # OpenUSD raises its own exception types; anything unreadable is an error, never a verdict
         if bundle not in scene_file.parents:
             raise scene.SceneError(f"{contract['scene']} is outside its bundle")
-        missing = scene.walk(scene_file, bundle, LEAF_EXT)["missing"]
+        missing = scene.walk(scene_file, bundle, LEAF_EXT)
         stage = scene.open_stage(scene_file)
         layers = [Path(os.path.realpath(l.realPath)) for l in stage.GetUsedLayers() if not l.anonymous]
         stray = sorted(p.name for p in layers if p.suffix != ".usda" or bundle not in p.parents)
@@ -46,8 +45,8 @@ def audit(contract: dict, root: Path) -> dict:
         required = scene.requirement_checks(
             stage, stage, scene_file, {k: v for k, v in requirements.items() if k in scene.REQUIREMENT_KEYS})
         if "time_codes_per_second" in requirements:
-            want, pr = requirements["time_codes_per_second"], stage.GetRootLayer().pseudoRoot
-            have = pr.GetInfo("timeCodesPerSecond") if pr.HasInfo("timeCodesPerSecond") else None
+            want = requirements["time_codes_per_second"]
+            have = scene.layer_info(stage.GetRootLayer(), "timeCodesPerSecond")
             required.append(scene._check("requirement.time_codes_per_second", want, have,
                                          "pass" if have == want else "fail"))
         if "contains_m" in requirements:
@@ -59,11 +58,8 @@ def audit(contract: dict, root: Path) -> dict:
     except Exception as e:  # noqa: BLE001
         checks.append(scene._check("scene.readable", "confined and readable", str(e)[:200], "fail"))
         return {**out, "checks": checks, "grade": "error"}
-    checks.append(scene._check("scene.confined", "confined, nothing missing", missing or "confined, nothing missing",
-                               "fail" if missing else "pass"))
-    checks.append(scene._check("scene.layers", "every composed layer is a .usda file in the bundle",
-                               stray or "every composed layer is a .usda file in the bundle",
-                               "fail" if stray else "pass"))
+    checks.append(scene._unless("scene.confined", "confined, nothing missing", missing))
+    checks.append(scene._unless("scene.layers", "every composed layer is a .usda file in the bundle", stray))
     checks.append(scene._check("contract.requirements", "at least one", len(required),
                                "pass" if required else "fail"))
     checks += required

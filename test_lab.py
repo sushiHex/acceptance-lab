@@ -40,6 +40,15 @@ class Boundaries(unittest.TestCase):
         (d / "proposal.json").write_text(json.dumps(proposal), encoding="utf-8")
         return d
 
+    def grade(self, root: Path, bundle: str = "assets", **requirements) -> str:
+        """The audit's grade for root/assets/root.usda against a contract with these requirements."""
+        import audit
+        return audit.audit({"scene": "assets/root.usda", "bundle": bundle, "requirements": requirements}, root)["grade"]
+
+    @staticmethod
+    def box(half, prim="/A") -> dict:
+        return {"prim": prim, "min": [-half] * 3, "max": [half] * 3}
+
     def test_visible_excludes_oracle(self):
         """Mutation: visible() copies the task minus `expectation` (a denylist) -> the unknown key leaks."""
         import run
@@ -156,10 +165,9 @@ class Boundaries(unittest.TestCase):
                 with self.assertRaises(scene.SceneError):
                     scene.walk(d / "root.usda", d)
         # positive controls: a clean fixture passes; a confined missing reference is evidence
-        self.assertEqual(scene.walk(ROOT / "fixtures" / "noop-01" / "root.usda", ROOT / "fixtures" / "noop-01"),
-                         {"missing": []})
+        self.assertEqual(scene.walk(ROOT / "fixtures" / "noop-01" / "root.usda", ROOT / "fixtures" / "noop-01"), [])
         self.assertEqual(scene.walk(ROOT / "fixtures" / "broken-ref-01" / "root.usda",
-                                    ROOT / "fixtures" / "broken-ref-01")["missing"], ["./props/lamp.usda"])
+                                    ROOT / "fixtures" / "broken-ref-01"), ["./props/lamp.usda"])
 
     def test_audit_leaves_stay_confined(self):
         """Mutation: walk() lets a leaf extension skip the realpath check -> a texture path escapes."""
@@ -180,30 +188,26 @@ class Boundaries(unittest.TestCase):
         (inside / "t.png").write_bytes(b"not a layer")
         with self.assertRaises(scene.SceneError):       # the judge's walk still refuses textures
             scene.walk(inside / "root.usda", inside)
-        self.assertEqual(scene.walk(inside / "root.usda", inside, audit.LEAF_EXT), {"missing": []})
+        self.assertEqual(scene.walk(inside / "root.usda", inside, audit.LEAF_EXT), [])
         outside = bundle("out", "../t.png")
         (outside.parent / "t.png").write_bytes(b"outside the bundle")
         with self.assertRaises(scene.SceneError):
             scene.walk(outside / "root.usda", outside, audit.LEAF_EXT)
-        contract = {"scene": "assets/root.usda", "bundle": "assets", "requirements": {"up_axis": "Z"}}
-        self.assertEqual(audit.audit(contract, inside.parent)["grade"], "accepted")
-        self.assertEqual(audit.audit(contract, outside.parent)["grade"], "error")
-        contract["requirements"]["frames_per_second"] = 24   # a key nothing checks must fail, not vanish
-        self.assertEqual(audit.audit(contract, inside.parent)["grade"], "failed")
-        contract["requirements"] = {}                         # nothing asked is not acceptance
-        self.assertEqual(audit.audit(contract, inside.parent)["grade"], "failed")
-        elsewhere = {"scene": "assets/root.usda", "bundle": "other", "requirements": {"up_axis": "Z"}}
+        self.assertEqual(self.grade(inside.parent, up_axis="Z"), "accepted")
+        self.assertEqual(self.grade(outside.parent, up_axis="Z"), "error")
+        # a key nothing checks must fail, not vanish
+        self.assertEqual(self.grade(inside.parent, up_axis="Z", frames_per_second=24), "failed")
+        self.assertEqual(self.grade(inside.parent), "failed")   # nothing asked is not acceptance
         (inside.parent / "other").mkdir()                     # the scene must sit inside its bundle
-        self.assertEqual(audit.audit(elsewhere, inside.parent)["grade"], "error")
+        self.assertEqual(self.grade(inside.parent, bundle="other", up_axis="Z"), "error")
         (inside / "root.usda").write_text("not usd", encoding="utf-8")   # unreadable is an error, not a crash
-        self.assertEqual(audit.audit(contract, inside.parent)["grade"], "error")
+        self.assertEqual(self.grade(inside.parent), "error")
         layered = bundle("layer", "./t.png")                  # a texture suffix must not smuggle a layer
         shutil.copy(ROOT / "fixtures" / "noop-01" / "root.usda", layered / "t.png")
         lay = Sdf.Layer.FindOrOpen(str(layered / "root.usda"))
         lay.subLayerPaths.append("./t.png")
         lay.Save()
-        smuggled = {"scene": "assets/root.usda", "bundle": "assets", "requirements": {"up_axis": "Z"}}
-        self.assertNotEqual(audit.audit(smuggled, layered.parent)["grade"], "accepted")
+        self.assertNotEqual(self.grade(layered.parent, up_axis="Z"), "accepted")
         from pxr import Usd, UsdGeom                          # a stale extent must not vouch for a bound
         shapes = base / "shapes" / "assets"
         shapes.mkdir(parents=True)
@@ -215,19 +219,17 @@ class Boundaries(unittest.TestCase):
         mesh.GetPointsAttr().Set([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
         mesh.GetExtentAttr().Set([(0, 0, 0), (1, 1, 0)])
         st.GetRootLayer().Save()
-        inside_box = {"scene": "assets/root.usda", "bundle": "assets", "requirements": {
-            "contains_m": {"prim": "/A", "min": [-1, -1, -1], "max": [1, 1, 1]}}}
-        self.assertEqual(audit.audit(inside_box, shapes.parent)["grade"], "accepted")
+        self.assertEqual(self.grade(shapes.parent, contains_m=self.box(1)), "accepted")
         mesh.GetExtentAttr().Set([(-50, -50, -50), (50, 50, 50)])
         st.GetRootLayer().Save()
         del st
-        self.assertEqual(audit.audit(inside_box, shapes.parent)["grade"], "failed")
+        self.assertEqual(self.grade(shapes.parent, contains_m=self.box(1)), "failed")
 
     def test_audit_stage_checks_can_fail(self):
         """Mutation: an audit-only check (time-code rate, contained region) reports pass whatever
         it observed, or reads a fallback or unconverted value -> a scene off its contract is accepted."""
         from pxr import Usd, UsdGeom
-        import audit
+        grade, box = self.grade, self.box
         base = self.tempdir("stage-")
         def bundle(name, meters_per_unit, size, rate):
             d = base / name / "assets"
@@ -240,13 +242,6 @@ class Boundaries(unittest.TestCase):
             UsdGeom.Cube.Define(st, "/A/Box").GetSizeAttr().Set(size)
             st.GetRootLayer().Save()
             return d.parent
-
-        def grade(root, **requirements):
-            return audit.audit({"scene": "assets/root.usda", "bundle": "assets",
-                                "requirements": requirements}, root)["grade"]
-
-        def box(half, prim="/A"):
-            return {"prim": prim, "min": [-half] * 3, "max": [half] * 3}
 
         meters = bundle("m", 1.0, 4.0, 24)                    # a 4 m cube: reaches 2 m each way
         self.assertEqual(grade(meters, time_codes_per_second=24, contains_m=box(1)), "accepted")

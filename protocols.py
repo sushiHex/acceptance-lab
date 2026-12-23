@@ -91,6 +91,19 @@ def serve_mcp() -> None:
 
 # ---------------------------------------------------------------- A2A judge
 
+def judge_card(port: int):
+    """The judge's card: served by the judge, and read by the coordinator to reach it."""
+    from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+    url = f"http://127.0.0.1:{port}"
+    return AgentCard(
+        name="acceptance-judge", description="Grades one attempt against its acceptance contract.",
+        version="0.1.0", default_input_modes=["application/json"], default_output_modes=["application/json"],
+        capabilities=AgentCapabilities(streaming=False),
+        supported_interfaces=[AgentInterface(protocol_binding="JSONRPC", url=url, protocol_version="1.0")],
+        skills=[AgentSkill(id="grade_attempt", name="grade_attempt",
+                           description="Grade one attempt directory against its frozen task", tags=["judge"])])
+
+
 def build_judge(run_dir: Path, port: int):
     from starlette.applications import Starlette
     from a2a.helpers import get_data_parts, new_data_part, new_task_from_user_message
@@ -98,7 +111,6 @@ def build_judge(run_dir: Path, port: int):
     from a2a.server.request_handlers import DefaultRequestHandler
     from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
     from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
-    from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
 
     tasks = load_tasks(run_dir / "tasks.jsonl")                      # frozen at run start
     fixtures = json.loads((run_dir / "fixtures.json").read_text(encoding="utf-8"))
@@ -143,22 +155,14 @@ def build_judge(run_dir: Path, port: int):
         async def cancel(self, ctx, q):
             raise NotImplementedError
 
-    url = f"http://127.0.0.1:{port}"
-    card = AgentCard(
-        name="acceptance-judge", description="Grades one attempt against its acceptance contract.",
-        version="0.1.0", default_input_modes=["application/json"], default_output_modes=["application/json"],
-        capabilities=AgentCapabilities(streaming=False),
-        supported_interfaces=[AgentInterface(protocol_binding="JSONRPC", url=url, protocol_version="1.0")],
-        skills=[AgentSkill(id="grade_attempt", name="grade_attempt",
-                           description="Grade one attempt directory against its frozen task", tags=["judge"])])
+    card = judge_card(port)
     handler = DefaultRequestHandler(agent_executor=Judge(), task_store=InMemoryTaskStore(), agent_card=card)
-    return card, Starlette(routes=[*create_agent_card_routes(card), *create_jsonrpc_routes(handler, "/")])
+    return Starlette(routes=[*create_agent_card_routes(card), *create_jsonrpc_routes(handler, "/")])
 
 
 def serve_judge(run_dir: Path, port: int) -> None:
     import uvicorn
-    _, app = build_judge(run_dir, port)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(build_judge(run_dir, port), host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":
