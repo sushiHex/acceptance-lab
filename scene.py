@@ -11,7 +11,9 @@ import os
 import shutil
 from pathlib import Path
 
-from pxr import Ar, Gf, Sdf, Usd, UsdGeom
+from pxr import Ar, Gf, Sdf, Usd, UsdGeom, Work
+
+Work.SetConcurrencyLimit(1)   # the bundles are small: USD's worker threads cost more than they save
 
 OPS = {
     "set_default_prim": "prim_path",
