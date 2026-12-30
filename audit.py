@@ -108,9 +108,9 @@ def _trusted_bound(stage, prim_path: str):
         if not shape:
             continue
         pb = UsdGeom.PointBased(prim)
-        if shape.GetExtentAttr().ValueMightBeTimeVarying() or (pb and pb.GetPointsAttr().ValueMightBeTimeVarying()):
-            return None
         attr = shape.GetExtentAttr()
+        if attr.ValueMightBeTimeVarying() or (pb and pb.GetPointsAttr().ValueMightBeTimeVarying()):
+            return None
         ext = attr.Get() if attr.HasAuthoredValue() else None   # an unauthored extent reads as a schema fallback
         if pb and not pb.GetPointsAttr().Get():
             if ext is None:
